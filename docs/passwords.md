@@ -124,6 +124,9 @@ A field the export marks as hidden that has no place of its own, such as a bank'
 a card PIN, goes into the item's notes as a `name: value` line after the item's own notes. This holds for Bitwarden
 (JSON), KeePass (XML), Proton Pass (JSON, zip), NordPass and Enpass. Plain text fields stay out.
 
+A KeePass (XML) entry's one-time code comes in with its own length, period and algorithm, from KeePass 2's `TimeOtp-…`
+fields, KeePassXC's `otp` field or the older `TOTP Seed` + `TOTP Settings`.
+
 An export file on the person's paired computer imports without a file picker: `preview` and `import` take
 `{ macPath, mac? }` instead of the file's data (`passwordPreviewFromComputer` / `passwordImportFromComputer` in
 `web/api.ts`, so an agent's `api` tool has them). Dreamshift reads the file over the computer channel (`execOnMac`,
