@@ -439,15 +439,21 @@ test('1Password 1PUX: the secrets of Wireless Router, Email Account and SSH Key 
 });
 
 test('CSV: a file Excel saved again on Windows keeps its ü, ß and €', () => {
-  const csv = 'name,url,username,password\r\nBank,https://bank.example,jürgen,Müller-ß€1\r\n';
-  // "CSV (Comma delimited)" is Windows-1252, "Unicode Text" UTF-16 with a byte order mark.
-  const windows = Buffer.from(csv.replace('€', '\x80'), 'latin1');
-  const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(csv, 'utf16le')]);
-  for (const data of [Buffer.from(csv), windows, utf16]) {
+  const csv = (sep: string) => [['name', 'url', 'username', 'password'], ['Bank', 'https://bank.example', 'jürgen', 'Müller-ß€1']].map((r) => r.join(sep) + '\r\n').join('');
+  // "CSV" is Windows-1252, with semicolons where the comma is the decimal sign. "Unicode Text" is UTF-16 with a byte
+  // order mark and tabs.
+  const windows = (sep: string) => Buffer.from(csv(sep).replace('€', '\x80'), 'latin1');
+  const unicodeText = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(csv('\t'), 'utf16le')]);
+  for (const data of [Buffer.from(csv(',')), windows(','), windows(';'), unicodeText]) {
     assert.equal(detectFormat('passwords.csv', data), 'chrome-csv');
     const [item] = parseImport('passwords.csv', data).items;
     assert.deepEqual([item.username, item.password], ['jürgen', 'Müller-ß€1']);
   }
+});
+
+test('CSV: semicolons and tabs inside a comma file stay part of the password', () => {
+  const [item] = parseImport('passwords.csv', Buffer.from('name,url,username,password\na;b;c;d;e,https://x.example,me,1;2;3;4\t5\n')).items;
+  assert.deepEqual([item.title, item.password], ['a;b;c;d;e', '1;2;3;4\t5']);
 });
 
 // ---------- KeePass XML ----------
