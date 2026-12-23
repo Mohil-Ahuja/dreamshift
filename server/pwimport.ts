@@ -461,7 +461,7 @@ function parseCsvFormat(format: ImportFormat, data: Buffer, out: Out) {
         break;
       case 'keepassxc-csv': {
         const path = (r.group ?? '').split('/').map((s) => s.trim()).filter(Boolean);
-        if (path.includes('Recycle Bin')) { out.skip('in the KeePassXC recycle bin'); break; }
+        if (path.includes('Recycle Bin') || KEEPASSXC_BINS.has(path[1] ?? '')) { out.skip('in the KeePassXC recycle bin'); break; } // it sits right below the database's own group
         out.add({ title: r.title, urls: [r.url], username: r.username, password: r.password, totp: r.totp, notes: r.notes, folder: path.slice(1).join('/') });
         break;
       }
@@ -505,6 +505,15 @@ function parseCsvFormat(format: ImportFormat, data: Buffer, out: Out) {
     }
   }
 }
+
+/** KeePassXC names its recycle bin in the app's language when it makes it ("Recycle Bin" in its translations). */
+const KEEPASSXC_BINS = new Set([
+  'سلة المهملات', 'Кошык', 'Кошче', 'Paperera', 'Koš', 'Papirkurv', 'Papierkorb', 'Καλάθι ανακύκλωσης', 'Papelera',
+  'Prügikast', 'Roskakori', 'Corbeille', 'Papeleira', 'סל המחזור', 'Koš za smeće', 'Kuka', 'Keranjang Sampah',
+  'Cestino', 'ゴミ箱', 'Taqecwalt iḍumman', 'ធុងសំរាម', '휴지통', 'Šiukšlinė', 'အမှိုက်ပုံး', 'Prullenbak', 'Kosz',
+  'Lixeira', 'Reciclagem', 'Coș de gunoi', 'Корзина', 'ප්‍රතිචක්‍රීකරණ බඳුන', 'Kôš', 'Kosh Riciklimesh',
+  'Корпа за отпатке', 'Papperskorg', 'ถังขยะ', 'Çöp kutusu', 'Смітник', 'Thùng rác', '回收站', '回收桶',
+]);
 
 /** NordPass writes additional URLs as a JSON list, older exports as plain text. */
 function nordpassUrls(v: string | undefined): string[] {

@@ -438,6 +438,17 @@ test('1Password 1PUX: the secrets of Wireless Router, Email Account and SSH Key 
   }
 });
 
+test('KeePassXC CSV: the recycle bin is skipped in the app\'s language too, a folder of that name further down is not', () => {
+  const row = (group: string, title: string) => `"${group}","${title}","me","pw","https://${title}.example","","","0","",""\n`;
+  const csv = '"Group","Title","Username","Password","URL","Notes","TOTP","Icon","Last Modified","Created"\n'
+    + row('Passwörter/Bank', 'keep') + row('Passwörter/Papierkorb', 'gone1') + row('Passwörter/Papierkorb/Alt', 'gone2')
+    + row('Contraseñas/Papelera', 'gone3') + row('Root/Corbeille', 'gone4') + row('Root/Recycle Bin', 'gone5') + row('Root/Büro/Papierkorb', 'mine');
+  const r = parseImport('export.csv', Buffer.from(csv));
+  assert.deepEqual(r.items.map((i) => i.title), ['keep', 'mine']);
+  assert.equal(r.skipped, 5);
+  assert.deepEqual(r.warnings, ['5 items left out: in the KeePassXC recycle bin.']);
+});
+
 // ---------- KeePass XML ----------
 
 test('KeePass XML: nested groups as folders, entities, TOTP, the recycle bin and history skipped', () => {
