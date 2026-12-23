@@ -198,6 +198,17 @@ test('KeePassXC CSV: groups below the root as the folder, the recycle bin skippe
   assert.equal(r.skipped, 1);
 });
 
+test('KeePassXC CSV: the recycle bin is skipped in the app\'s language too, a folder of that name further down is not', () => {
+  const row = (group: string, title: string) => `"${group}","${title}","me","pw","https://${title}.example","","","0","",""\n`;
+  const csv = '"Group","Title","Username","Password","URL","Notes","TOTP","Icon","Last Modified","Created"\n'
+    + row('Passwörter/Bank', 'keep') + row('Passwörter/Papierkorb', 'gone1') + row('Passwörter/Papierkorb/Alt', 'gone2')
+    + row('Contraseñas/Papelera', 'gone3') + row('Root/Corbeille', 'gone4') + row('Root/Recycle Bin', 'gone5') + row('Root/Büro/Papierkorb', 'mine');
+  const r = parseImport('export.csv', Buffer.from(csv));
+  assert.deepEqual(r.items.map((i) => i.title), ['keep', 'mine']);
+  assert.equal(r.skipped, 5);
+  assert.deepEqual(r.warnings, ['5 items left out: in the KeePassXC recycle bin.']);
+});
+
 test('Proton Pass CSV: email as the username, notes, aliases and cards skipped', () => {
   const r = read('Proton Pass_export.csv', lines(
     'type,name,url,email,username,password,note,totp,createTime,modifyTime,vault',
@@ -436,17 +447,6 @@ test('1Password 1PUX: the secrets of Wireless Router, Email Account and SSH Key 
   for (const [title, secret] of [['Router', 'base-pw'], ['Router', 'wifi-pw'], ['Router', 'disk-pw'], ['Mail', 'pop-pw'], ['Mail', 'smtp-pw'], ['Key', 'fake-ssh-key-line-1']]) {
     assert.ok(kept(title)?.includes(secret), `${title} lost ${secret}: ${kept(title)}`);
   }
-});
-
-test('KeePassXC CSV: the recycle bin is skipped in the app\'s language too, a folder of that name further down is not', () => {
-  const row = (group: string, title: string) => `"${group}","${title}","me","pw","https://${title}.example","","","0","",""\n`;
-  const csv = '"Group","Title","Username","Password","URL","Notes","TOTP","Icon","Last Modified","Created"\n'
-    + row('Passwörter/Bank', 'keep') + row('Passwörter/Papierkorb', 'gone1') + row('Passwörter/Papierkorb/Alt', 'gone2')
-    + row('Contraseñas/Papelera', 'gone3') + row('Root/Corbeille', 'gone4') + row('Root/Recycle Bin', 'gone5') + row('Root/Büro/Papierkorb', 'mine');
-  const r = parseImport('export.csv', Buffer.from(csv));
-  assert.deepEqual(r.items.map((i) => i.title), ['keep', 'mine']);
-  assert.equal(r.skipped, 5);
-  assert.deepEqual(r.warnings, ['5 items left out: in the KeePassXC recycle bin.']);
 });
 
 // ---------- KeePass XML ----------
