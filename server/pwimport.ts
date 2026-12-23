@@ -53,7 +53,7 @@ const MAX_ZIP_BYTES = 50 * 1024 * 1024;
 // ---------- CSV (RFC 4180) ----------
 
 /** Rows of a CSV text: quoted fields, "" inside quotes, CR/LF or LF line ends, newlines inside quotes, BOM stripped. */
-export function parseCsv(text: string, separator = ','): string[][] {
+export function parseCsv(text: string): string[][] {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const rows: string[][] = [];
   let row: string[] = [];
@@ -71,7 +71,7 @@ export function parseCsv(text: string, separator = ','): string[][] {
       field += c; i++; continue;
     }
     if (c === '"' && field === '') { quoted = true; i++; continue; }
-    if (c === separator) { row.push(field); field = ''; i++; continue; }
+    if (c === ',') { row.push(field); field = ''; i++; continue; }
     if (c === '\r' || c === '\n') {
       row.push(field); rows.push(row); row = []; field = '';
       i += c === '\r' && text[i + 1] === '\n' ? 2 : 1;
@@ -368,19 +368,6 @@ function csvFormatOf(rows: string[][]): ImportFormat | null {
   return null;
 }
 
-const PASSWORD_HEADERS = ['password', 'pass', 'passwd', 'pwd', 'login_password'];
-
-/** The rows of a password CSV. Excel saves semicolons in countries with a decimal comma, and tabs as "Unicode Text":
- *  those count only when a comma gives no format Dreamshift knows and the header then has a password column. */
-function csvRows(s: string): string[][] {
-  const head = s.slice(0, 64 * 1024);
-  const known = (separator: string) => {
-    const rows = parseCsv(head, separator).filter((r, i) => i === 0 || !isBlankRow(r)).slice(0, 51);
-    return csvFormatOf(rows) !== null && (separator === ',' || rows[0].some((c) => PASSWORD_HEADERS.includes(norm(c))));
-  };
-  return parseCsv(s, [',', ';', '\t'].find(known) ?? ',');
-}
-
 const KEEPER_COLUMNS = ['folder', 'title', 'login', 'password', 'website address', 'notes'];
 
 /** Keeper can export without a header: Folder, Title, Login, Password, Website Address, Notes, then custom fields. */
@@ -399,7 +386,7 @@ function genericColumns(header: string[]) {
   const cols = {
     url: find('url', 'website', 'web site', 'website address', 'login_uri', 'uri', 'urls', 'address', 'link', 'hostname', 'site'),
     username: find('username', 'user name', 'login', 'login name', 'user', 'email', 'e-mail', 'login_username', 'account'),
-    password: find(...PASSWORD_HEADERS),
+    password: find('password', 'pass', 'passwd', 'pwd', 'login_password'),
     title: find('title', 'name', 'item name', 'description', 'service'),
     notes: find('notes', 'note', 'comments', 'comment', 'extra', 'memo'),
     totp: find('totp', 'otp', 'otpauth', 'otp url', 'otpsecret', '2fa', 'login_totp'),
@@ -422,7 +409,7 @@ function records(rows: string[][], header?: string[]): Record<string, string>[] 
 }
 
 function parseCsvFormat(format: ImportFormat, data: Buffer, out: Out) {
-  const rows = csvRows(text(data));
+  const rows = parseCsv(text(data));
   const keeperHeadless = format === 'keeper-csv' && !rows[0]?.map(norm).includes('website address');
   const recs = records(rows.filter((r, i) => (i === 0 && !keeperHeadless) || !isBlankRow(r)), keeperHeadless ? KEEPER_COLUMNS : undefined);
   const yes = (v: string | undefined) => /^(true|1|yes)$/i.test((v ?? '').trim());
@@ -768,7 +755,7 @@ export function detectFormat(fileName: string, data: Buffer): ImportFormat | nul
     try { return jsonFormatOf(JSON.parse(s)); } catch { return null; }
   }
   // CSV: the first lines are enough to read the header.
-  return csvFormatOf(csvRows(s.slice(0, 64 * 1024)).filter((r, i) => i === 0 || !isBlankRow(r)).slice(0, 51));
+  return csvFormatOf(parseCsv(s.slice(0, 64 * 1024)).filter((r, i) => i === 0 || !isBlankRow(r)).slice(0, 51));
 }
 
 const labelOf = (f: ImportFormat) => FORMATS.find((x) => x.id === f)?.label ?? f;
