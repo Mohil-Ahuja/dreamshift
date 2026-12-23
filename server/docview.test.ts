@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
 import { test } from 'node:test';
-import { colIndex, colName, delimitedPage, docxPage, documentPage, fontStack, formatNumber, guessSep, hex6, libFile, metaLine, parseDelimited, pdfPage, pptxPage, safeLinks, withMods, xlsxPage } from './docview.ts';
+import { autoNumber, colIndex, colName, delimitedPage, docxPage, documentPage, fontStack, formatNumber, guessSep, hex6, libFile, metaLine, parseDelimited, pdfPage, pptxPage, safeLinks, withMods, xlsxPage } from './docview.ts';
 import { parseXml, resolvePart, Zip } from './officezip.ts';
 
 /** A zip of these parts (deflated), enough for the readers. */
@@ -460,6 +460,14 @@ test('xlsx: custom number format conditions choose the displayed scale', () => {
   assert.deepEqual(shown, ['12', '999', '1.0K', '1.2K', '1.0M', '2.5M']);
 });
 
+test('number formats: a gap or a fill is no percent sign, date letter or digit (1,234, not 123,400%)', () => {
+  assert.equal(formatNumber(1234, '#,##0_%_);\\(#,##0\\)_%'), '1,234');
+  assert.equal(formatNumber(-1234, '#,##0_%_);\\(#,##0\\)_%'), '(1,234)');
+  assert.equal(formatNumber(1234.5, '_-* #,##0.00\\ _K_M_-'), '1,234.50', 'no month');
+  assert.equal(formatNumber(5, '0_0'), '5', 'no second digit');
+  assert.equal(formatNumber(1234.5, '*.#,##0'), '1,235', 'dots in front, no decimal point');
+});
+
 test('Excel conditional number formats keep the minus sign on fallback sections', () => {
   assert.equal(formatNumber(-5, '[>=1000000]0.0,,"M";[>=1000]0.0,"K";0'), '-5');
   assert.equal(formatNumber(-5, '[>=1000]0.0,"K";0.0'), '-5.0');
@@ -588,6 +596,20 @@ test('pptx: slides in order, placeholders placed by the layout, text sizes, pict
   assert.ok(html.includes('id="zoom"') && html.includes('1280*s'), 'zoom: 100 % is the slide at 96 dpi');
 });
 
+test('pptx: a numbered list shows its numbers, level by level', () => {
+  const p = (text: string, bu = '<a:buAutoNum type="arabicPeriod"/>', lvl = 0) => `<a:p><a:pPr lvl="${lvl}">${bu}</a:pPr>${text ? `<a:r><a:t>${text}</a:t></a:r>` : ''}</a:p>`;
+  const box = (ph: string, body: string) => `<p:sp><p:nvSpPr><p:nvPr>${ph}</p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr><p:txBody>${body}</p:txBody></p:sp>`;
+  const letter = '<a:buAutoNum type="alphaLcParenR"/>';
+  const html = pptxPage('d.pptx', zip({
+    'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${R}"><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst></p:presentation>`,
+    'ppt/_rels/presentation.xml.rels': `<Relationships><Relationship Id="rId2" Type="${R}/slide" Target="slides/slide1.xml"/></Relationships>`,
+    'ppt/slides/slide1.xml': `<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>${box('<p:ph idx="1"/>', p('Plan') + p('Design', letter, 1) + p('Review', letter, 1) + p('') + p('Build') + p('Test', letter, 1) + p('A note', '') + p('Again') + p('Fifth', '<a:buAutoNum type="romanUcPeriod" startAt="5"/>') + p('Sixth', '<a:buAutoNum type="romanUcPeriod" startAt="5"/>'))}${box('', p('In a text box') + p('No number', ''))}</p:spTree></p:cSld></p:sld>`,
+  }), '');
+  const shown = [...html.matchAll(/<p style="[^"]*">([^<]*)<\/p>/g)].map((m) => m[1]!.replace('\u2002', ' ')).filter((x) => x !== '&#8203;');
+  assert.deepEqual(shown, ['1. Plan', 'a) Design', 'b) Review', '2. Build', 'a) Test', '• A note', '1. Again', 'V. Fifth', 'VI. Sixth', '1. In a text box', 'No number']);
+  assert.deepEqual([autoNumber(28, 'alphaUcPeriod'), autoNumber(1994, 'romanLcParenBoth'), autoNumber(3, 'arabicPlain'), autoNumber(3, 'circleNumDbPlain')], ['AB.', '(mcmxciv)', '3', '3.']);
+});
+
 test('docx: a viewer page that lays the document out in the page, from the libraries under the token', () => {
   const html = docxPage('r<x>.docx', '/preview/T/_dreamshift/', '');
   assert.ok(html.includes('src="/preview/T/_dreamshift/docx/dist/docx-preview.min.js"'));
@@ -678,6 +700,27 @@ test('a picture on every slide goes into the page once', () => {
   const html = pptxPage('d.pptx', buf, '');
   assert.equal(html.split(png.toString('base64')).length, 2, 'the data once');
   assert.equal(html.split('class="pic im0"').length, 4, 'shown on all three slides');
+});
+
+test('pptx: a layout can hide the shapes of its master, a slide those of both', () => {
+  const shape = (text: string) => `<p:cSld><p:spTree><p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld>`;
+  const rel = (type: string, target: string) => `<Relationships><Relationship Id="rId1" Type="${R}/${type}" Target="${target}"/></Relationships>`;
+  const shown = (onSlide: string, onLayout: string) => {
+    const html = pptxPage('d.pptx', zip({
+      'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${R}"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>`,
+      'ppt/_rels/presentation.xml.rels': rel('slide', 'slides/slide1.xml'),
+      'ppt/slides/slide1.xml': `<p:sld xmlns:p="p" xmlns:a="a"${onSlide}>${shape('Own')}</p:sld>`,
+      'ppt/slides/_rels/slide1.xml.rels': rel('slideLayout', '../slideLayouts/slideLayout1.xml'),
+      'ppt/slideLayouts/slideLayout1.xml': `<p:sldLayout xmlns:p="p" xmlns:a="a"${onLayout}>${shape('Layout')}</p:sldLayout>`,
+      'ppt/slideLayouts/_rels/slideLayout1.xml.rels': rel('slideMaster', '../slideMasters/slideMaster1.xml'),
+      'ppt/slideMasters/slideMaster1.xml': `<p:sldMaster xmlns:p="p" xmlns:a="a">${shape('Master')}</p:sldMaster>`,
+    }), '');
+    return ['Master', 'Layout', 'Own'].filter((t) => html.includes(`>${t}</p>`));
+  };
+  assert.deepEqual(shown('', ''), ['Master', 'Layout', 'Own']);
+  assert.deepEqual(shown('', ' showMasterSp="1"'), ['Master', 'Layout', 'Own']);
+  assert.deepEqual(shown('', ' showMasterSp="0"'), ['Layout', 'Own']);
+  assert.deepEqual(shown(' showMasterSp="0"', ''), ['Own']);
 });
 
 test('docx: embedded HTML (altChunk) is not rendered', () => {

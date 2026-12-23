@@ -127,6 +127,8 @@ a card PIN, goes into the item's notes as a `name: value` line after the item's 
 A KeePass (XML) entry's one-time code comes in with its own length, period and algorithm, from KeePass 2's `TimeOtp-…`
 fields, KeePassXC's `otp` field or the older `TOTP Seed` + `TOTP Settings`.
 
+The additional websites of a KeePass (XML) entry (`KP2A_URL`, `KP2A_URL_1`, …) become websites of the item, after its URL.
+
 An export file on the person's paired computer imports without a file picker: `preview` and `import` take
 `{ macPath, mac? }` instead of the file's data (`passwordPreviewFromComputer` / `passwordImportFromComputer` in
 `web/api.ts`, so an agent's `api` tool has them). Dreamshift reads the file over the computer channel (`execOnMac`,

@@ -271,6 +271,8 @@ test('toPlainText: code keeps its tags and its # lines', () => {
   assert.equal(ch.toPlainText('```\n_hello_\n```'), '_hello_\n');
   assert.equal(ch.toPlainText('Run `_private_` and _italic_'), 'Run _private_ and italic');
   assert.equal(ch.toPlainText('Use *one* and `*glob*`'), 'Use one and *glob*');
+  assert.equal(ch.toPlainText('Add *.log and *.tmp, wait 5 * 60 * 1000 ms'), 'Add *.log and *.tmp, wait 5 * 60 * 1000 ms');
+  assert.equal(ch.toPlainText('Keep _ a _ and _ b _ as text'), 'Keep _ a _ and _ b _ as text');
 });
 
 test('toChatText: ** with a space inside or between slashes stays, in a heading too; **word** is still bold', () => {
@@ -315,10 +317,13 @@ test('toChatText and toPlainText: ***bold italic*** leaves no stray stars', () =
   assert.equal(ch.toChatText('___Important:___ back up first, __now__'), '*_Important:_* back up first, *now*');
   assert.equal(ch.toChatText('## ___Summary___'), '*Summary*');
   assert.equal(ch.toPlainText('___Important:___ back up first'), 'Important: back up first');
-  // And bold in underscores around italic in stars.
+  // And bold in underscores around italic in stars, and italic in stars around bold in underscores.
   assert.equal(ch.toChatText('Please read __*carefully*__ first, __now__'), 'Please read *_carefully_* first, *now*');
   assert.equal(ch.toChatText('## __*Summary*__'), '*Summary*');
   assert.equal(ch.toPlainText('__*Important:*__ back up first'), 'Important: back up first');
+  assert.equal(ch.toChatText('Please read *__carefully__* first, __now__'), 'Please read *_carefully_* first, *now*');
+  assert.equal(ch.toChatText('## *__Summary__*'), '*Summary*');
+  assert.equal(ch.toPlainText('*__Important:__* back up first'), 'Important: back up first');
   // __bold__ follows the same rule: inside a word (a Django lookup, a BEM class) or with a space inside it stays text.
   assert.equal(ch.toChatText('Filter on author__name__icontains, card__title__icon and a __ b __ c, __now__'), 'Filter on author__name__icontains, card__title__icon and a __ b __ c, *now*');
   assert.equal(ch.toPlainText('## Use author__name__icontains'), 'Use author__name__icontains');
