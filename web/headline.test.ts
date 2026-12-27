@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { headline, noMarks, plainLine } from "./headline.ts";
+import { headline, noMarks, plainLine, plainLines } from "./headline.ts";
 
 test("a name with underscores keeps them", () => {
   assert.equal(headline("Fixed the `parse_date` helper in date_utils.ts. 3 tests fixed."), "Fixed the parse_date helper in date_utils.ts.");
@@ -22,6 +22,13 @@ test("a numbered list ahead of the first sentence is not the sentence", () => {
   assert.equal(headline("2026 was the year. More."), "2026 was the year.");
 });
 
+test("headline: a sign that is no list or heading mark stays", () => {
+  assert.equal(headline("#4512 is fixed. More."), "#4512 is fixed.");
+  assert.equal(headline("- #4512: **merged**. More."), "#4512: merged.");
+  assert.equal(headline("--force works now."), "--force works now.");
+  assert.equal(headline("---\n\n* Moved the files."), "Moved the files.");
+});
+
 test("inline code keeps its signs, only its backticks go", () => {
   assert.equal(noMarks("Fixed `__init__.py` and `**kwargs`"), "Fixed __init__.py and **kwargs");
   assert.equal(headline("Moved `__main__.py` into `src/`. Then more."), "Moved __main__.py into src/.");
@@ -40,4 +47,9 @@ test("a link reads as its text, outside inline code", () => {
 test("plainLine: a folded card's question without its marks, on one line", () => {
   assert.equal(plainLine("Ship **it** now?"), "Ship it now?");
   assert.equal(plainLine("## Rename `user_id`?\n\n> in #4512"), "Rename user_id? in #4512");
+});
+
+test("plainLines: each line with text, plain; empty lines and bare marks go", () => {
+  assert.deepEqual(plainLines("## Ship **it**\n\n> in #4512\n#\n"), ["Ship it", "in #4512"]);
+  assert.deepEqual(plainLines(""), []);
 });

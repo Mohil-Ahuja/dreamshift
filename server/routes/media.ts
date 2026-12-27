@@ -238,7 +238,7 @@ export function fileOwner(file: string): string | undefined {
 type Mention = { by: string | null; at: number };
 /** Per task: every media path its events name, with who named it and when. Built once, then only new events; again
  *  from the start after an event changed in place. */
-const mentions = new Map<string, { n: number; patches: number; refs: Map<string, Mention[]> }>();
+const mentions = new Map<string, { n: number; patches: number; owners: string; refs: Map<string, Mention[]> }>();
 const MEDIA_EXT = /\.(?:png|jpe?g|gif|webp|mp4|webm|mov)(?!\w|\.\w)/gi;
 
 /** Every non-overlapping `/….<ext>` span in a JSON-stringified text, in linear time (no regex backtracking on `/`). */
@@ -268,7 +268,8 @@ const answersOf = (qa: CardQuestion[] | undefined, by: string | null): Said[] =>
   (qa ?? []).map((q) => ({ by, at: q.aAt ?? Infinity, files: q.media ?? [] }));
 
 /** What of an event counts as a mention, and whose: only what its author wrote. A person's message (its writer), the
- *  agent's text and its cards' text, media and links (the task's owner: their agent); of a decision stack and of the
+ *  agent's text and its cards' text, media and links (the task's owner: their agent; a teammate's held message: the
+ *  teammate); of a decision stack and of the
  *  answers on a card only the media, what the card shows. Not a question on a card, the note on a decision, tool calls,
  *  to-dos, activity rows or anything else another person or another task can put into the event. */
 function mentionsOf(ev: ChatEvent, owner: string | undefined): Said[] {
@@ -280,6 +281,8 @@ function mentionsOf(ev: ChatEvent, owner: string | undefined): Said[] {
     case 'assistant':
       return [{ by, at, text: ev.text }];
     case 'ask':
+      // A teammate's message held for the owner's OK (teammatemsg.ts): its text is the teammate's, like their message.
+      if (ev.proposal?.kind === 'teammate') return [{ by: ev.proposal.from, at, text: ev.context ?? '' }];
       return [{ by, at, text: JSON.stringify([ev.question, ev.context ?? '', ev.media ?? [], ev.links.map((l) => l.url)]) }, ...answersOf(ev.qa, by)];
     case 'done':
       return [{ by, at, text: JSON.stringify([ev.summary, ev.media ?? [], ev.links.map((l) => l.url)]) }, ...answersOf(ev.qa, by)];
@@ -298,11 +301,15 @@ function* pathsIn(text: string): Generator<string> {
 
 function indexOf(taskId: string): Map<string, Mention[]> {
   const evs = rawEvents(taskId);
-  const owner = getTask(taskId)?.owner;
+  const task = getTask(taskId);
+  // Whose agent wrote an event: the owner at its time. After a handover (handover.ts `pastOwners`) what the old
+  // owner's agent wrote stays theirs, so a path it named never counts as named by the new owner.
+  const ownerAt = (at: number) => task?.pastOwners?.find((o) => at <= o.until)?.person ?? task?.owner;
+  const owners = JSON.stringify([task?.owner, task?.pastOwners]);
   const patches = eventPatches(taskId);
   let c = mentions.get(taskId);
-  if (!c || c.patches !== patches || c.n > evs.length) c = { n: 0, patches, refs: new Map() };
-  for (const said of evs.slice(c.n).flatMap((ev) => mentionsOf(ev, owner))) {
+  if (!c || c.patches !== patches || c.owners !== owners || c.n > evs.length) c = { n: 0, patches, owners, refs: new Map() };
+  for (const said of evs.slice(c.n).flatMap((ev) => mentionsOf(ev, ownerAt(ev.at)))) {
     for (const key of 'files' in said ? said.files : pathsIn(said.text)) {
       if (key.length > 4096) continue;
       // Also under its real path (a home reached through a link, "..") when the file is there: lookups use that.

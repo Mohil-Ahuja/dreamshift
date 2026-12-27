@@ -24,7 +24,7 @@ import path from 'node:path';
 import { createHash, createPrivateKey, sign, type KeyObject } from 'node:crypto';
 import { DATA_DIR, eventsVersion, getEvents, getTask, listTasks, isTakeover, onChange, type Task } from './store.ts';
 import { setAside } from './setaside.ts';
-import { clip } from './channels.ts';
+import { clip } from '../web/imagerefs.ts';
 import { chatLive } from './channels.ts';
 import { FCM_TOKEN_RE, fcmConfig, fcmData, fcmSend, type FcmConfig } from './fcm.ts';
 import { notifyBrowsers, type WebNote, type WebSub } from './webpush.ts';
@@ -673,13 +673,13 @@ export async function notifyPerson(person: string | null, title: string, body: s
 
 /** A message about one task to one person (a task or Bot offered to them, handover.ts): a tap opens that task's chat, on the
  *  phone and in the browser. Not the task's own push (notifyTask goes to whoever its Needs you is for). */
-export async function notifyPersonTask(person: string, taskId: string, title: string, body: string): Promise<number> {
+export async function notifyPersonTask(person: string, taskId: string, title: string, body: string, kind: NotifyKind = 'account'): Promise<number> {
   title = inLang(person, title);
   body = inLang(person, body);
-  const web = notifyBrowsers((s) => s.person === person && wants(s, 'account'), { title, body, tag: `offer-${taskId}`, taskId });
+  const web = notifyBrowsers((s) => s.person === person && wants(s, kind), { title, body, tag: `offer-${taskId}`, taskId });
   if (!pushConfigured()) return web;
   let sent = await web;
-  for (const d of liveDevices().filter((x) => x.person === person && wants(x, 'account'))) {
+  for (const d of liveDevices().filter((x) => x.person === person && wants(x, kind))) {
     if (await sendTo(d, { aps: { alert: { title, body }, sound: 'default', 'thread-id': taskId }, taskId }, `offer-${taskId}`)) sent++;
   }
   return sent;

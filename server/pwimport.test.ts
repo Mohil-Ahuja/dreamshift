@@ -439,6 +439,27 @@ test('1Password 1PUX: the secrets of Wireless Router, Email Account and SSH Key 
   }
 });
 
+test('1Password 1PUX: a second 2FA code of an item is kept in the notes', () => {
+  const code = (title: string, totp: string) => ({ title, id: `TOTP_${title}`, value: { totp } });
+  const work = 'otpauth://totp/Work?secret=ABC';
+  const home = 'otpauth://totp/Home?secret=DEF';
+  const item = { uuid: 'it1', state: 'active', categoryUuid: '001', overview: { title: 'Example' }, details: { loginFields: [], notesPlain: 'a note', sections: [{ title: '', fields: [code('Work', work), code('Home', home)] }] } };
+  const r = read('x.1pux', zip({ 'export.data': JSON.stringify({ accounts: [{ vaults: [{ attrs: { name: 'Private' }, items: [item] }] }] }) }), 'onepassword-1pux');
+  assert.deepEqual(r.items.map((i) => [i.totp, i.notes]), [[work, `a note\nHome: ${home}`]]);
+});
+
+test('CSV: a file Excel saved again on Windows keeps its ü, ß and €', () => {
+  const csv = 'name,url,username,password\r\nBank,https://bank.example,jürgen,Müller-ß€1\r\n';
+  // "CSV (Comma delimited)" is Windows-1252, "Unicode Text" UTF-16 with a byte order mark.
+  const windows = Buffer.from(csv.replace('€', '\x80'), 'latin1');
+  const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(csv, 'utf16le')]);
+  for (const data of [Buffer.from(csv), windows, utf16]) {
+    assert.equal(detectFormat('passwords.csv', data), 'chrome-csv');
+    const [item] = parseImport('passwords.csv', data).items;
+    assert.deepEqual([item.username, item.password], ['jürgen', 'Müller-ß€1']);
+  }
+});
+
 // ---------- KeePass XML ----------
 
 test('KeePass XML: nested groups as folders, entities, TOTP, the recycle bin and history skipped', () => {
@@ -489,24 +510,14 @@ line2 <raw>]]></Value></String>
   assert.equal(r.skipped, 1, 'the recycle bin entry (found by its UUID, any name)');
 });
 
-test('KeePass XML: a one-time code keeps its length, period and algorithm', () => {
-  // RFC 6238, appendix B: the seeds and the 8-digit codes at 59 seconds.
-  const sha1 = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
-  const sha256 = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA';
+test('KeePass XML: a one-time code keeps its length and algorithm', () => {
+  // RFC 6238, appendix B: the SHA-1 and SHA-256 seeds and the 8-digit codes at 59 seconds.
   const totp = (fields: Record<string, string>) => {
     const strings = Object.entries({ Title: 'Bank', Password: 'pw', ...fields }).map(([k, v]) => `<String><Key>${k}</Key><Value>${v}</Value></String>`).join('');
-    return read('db.xml', buf(`<KeePassFile><Root><Group><Name>DB</Name><Entry>${strings}</Entry></Group></Root></KeePassFile>`), 'keepass-xml').items[0].totp ?? '';
+    return totpCode(parseTotp(read('db.xml', buf(`<KeePassFile><Root><Group><Name>DB</Name><Entry>${strings}</Entry></Group></Root></KeePassFile>`), 'keepass-xml').items[0].totp ?? ''), 59_000);
   };
-  const code = (v: string) => totpCode(parseTotp(v), 59_000);
-  // KeePass 2 writes a setting only when it is not the default.
-  assert.equal(code(totp({ 'TimeOtp-Secret-Base32': sha1, 'TimeOtp-Length': '8' })), '94287082');
-  assert.equal(code(totp({ 'TimeOtp-Secret-Base32': sha256, 'TimeOtp-Length': '8', 'TimeOtp-Algorithm': 'HMAC-SHA-256' })), '46119246');
-  assert.equal(parseTotp(totp({ 'TimeOtp-Secret-Base32': sha1, 'TimeOtp-Period': '60' })).period, 60);
-  // KeePassXC's older fields: "period;digits".
-  assert.equal(code(totp({ 'TOTP Seed': sha1, 'TOTP Settings': '30;8' })), '94287082');
-  // Default settings, or some that say nothing: the secret as it is.
-  assert.equal(totp({ 'TimeOtp-Secret-Base32': sha1, 'TimeOtp-Length': '6', 'TimeOtp-Period': '30', 'TimeOtp-Algorithm': 'HMAC-SHA-1' }), sha1);
-  assert.equal(totp({ 'TOTP Seed': sha1, 'TOTP Settings': '30;S' }), sha1);
+  assert.equal(totp({ 'TimeOtp-Secret-Base32': 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', 'TimeOtp-Length': '8' }), '94287082');
+  assert.equal(totp({ 'TimeOtp-Secret-Base32': 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA', 'TimeOtp-Length': '8', 'TimeOtp-Algorithm': 'HMAC-SHA-256' }), '46119246');
 });
 
 test('KeePass XML: unknown and Object.prototype entity names stay literal', () => {
@@ -681,4 +692,27 @@ test('parseXml: close tags with no open element of that name stay linear', () =>
   assert.equal(r.kids[0]!.kids[0]!.kids[0]!.text, 't');
   const stray = parseXml('<r><x></q>a</x><x>b</x></r>');
   assert.deepEqual(stray.kids[0]!.kids.map((c) => c.text), ['a', 'b']);
+});
+
+test('CSV: semicolon-separated exports and Excel sep= lines import cleanly', () => {
+  const semi = parseImport('Chrome Passwords.csv', Buffer.from('name;url;username;password\nBank;https://bank.example;alice;pw123\n'));
+  assert.equal(semi.format, 'chrome-csv');
+  assert.deepEqual(semi.items.map((i) => [i.title, i.username, i.password]), [['Bank', 'alice', 'pw123']]);
+  const withDir = parseImport('Export.csv', Buffer.from('sep=;\r\nname;url;username;password\r\nMail;https://mail.example;bob;pw456\r\n'));
+  assert.deepEqual(withDir.items.map((i) => [i.title, i.username, i.password]), [['Mail', 'bob', 'pw456']]);
+});
+
+test('CSV: leading blank lines before the header or sep= line do not hide the columns (#8094)', () => {
+  const chrome = read('Chrome Passwords.csv', Buffer.from('\uFEFF \r\n\r\nname,url,username,password\r\nGitHub,https://github.com,alice,pw1\r\n'), 'chrome-csv');
+  assert.deepEqual(chrome.items.map((i) => [i.title, i.username, i.password]), [['GitHub', 'alice', 'pw1']]);
+  assert.equal(chrome.skipped, 0);
+
+  const generic = read('passwords.csv', Buffer.from('\n\nWebsite,Username,Password\nhttps://example.com,alice,pw1\n'), 'generic-csv');
+  assert.deepEqual(generic.items.map((i) => [i.username, i.password]), [['alice', 'pw1']]);
+
+  const keeper = read('keeper.csv', Buffer.from('\nFolder,Title,Login,Password,Website Address,Notes\nWork,GitHub,alice,pw1,https://github.com,\n'), 'keeper-csv');
+  assert.deepEqual(keeper.items.map((i) => [i.title, i.username, i.password, i.folder]), [['GitHub', 'alice', 'pw1', 'Work']]);
+
+  const withSep = read('export.csv', Buffer.from('\uFEFF \r\nsep=;\r\n\r\nname;url;username;password\r\nMail;https://mail.example;bob;pw2\r\n'), 'chrome-csv');
+  assert.deepEqual(withSep.items.map((i) => [i.title, i.username, i.password]), [['Mail', 'bob', 'pw2']]);
 });

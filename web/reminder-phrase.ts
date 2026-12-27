@@ -51,6 +51,8 @@ type WallReminder = {
   part?: ClockTime;
   anchoredToday?: boolean;
   ambiguousHour?: boolean;
+  /** A morning time with minutes and no am or pm ("3:30"): read as typed, the picker offers the afternoon too. */
+  maybePm?: boolean;
   seconds?: number;
   milliseconds?: number;
 };
@@ -70,7 +72,10 @@ function readClock(s: string) {
   return {
     hour: h,
     minute: min,
-    inferHalfDay: !m[3] && !m[1].startsWith('0'),
+    /** Written without am or pm: "8", and also "8 uhr" and "8h", which a part of the day moves like the bare hour. */
+    inferHalfDay: ap !== 'a' && ap !== 'p' && !m[1].startsWith('0'),
+    /** Said with "uhr" or "h": on its own it is the hour as written. */
+    uhr: ap === 'u' || ap === 'h',
     /** Said with am ("1am", "2 a.m."). */
     am: ap === 'a',
     bare: !m[2] && !m[3],
@@ -164,6 +169,28 @@ function relativeReminder({ amount, unit }: Quantity, time?: ClockTime): Reminde
   return { kind: 'wall', day, time };
 }
 
+/** The hour a clock time means after a part of the day ("tonight 1", "lunch at 1", "friday evening 1am"). Hour 24 is
+ * 0:00 of the next day, 25 to 29 its small hours, as in ISO times. A pm, a leading 0 ("tonight 01:00") or an explicit
+ * 24-hour time (13:00-17:59) keeps its meaning. */
+function hourAfterPart(clock: NonNullable<ReturnType<typeof readClock>>, partHour: number): number {
+  let h = clock.hour;
+  const free = clock.inferHalfDay; // written without am or pm
+  // Afternoon and evening: a bare morning hour is that afternoon or evening ("tomorrow evening at 8" is 20:00).
+  if (free && partHour > 12 && h < 12) h += 12;
+  // Around noon (noon, lunch, mittag) a bare hour up to 6 is after noon: "lunch at 1" is 13:00, "lunch at 11:30" stays.
+  if (free && partHour === 12 && h >= 1 && h <= 6) h += 12;
+  if (partHour < 18) return h;
+  // Midnight ends the evening: "tonight at 12", "tonight 12am" and "tomorrow night 0:30" are the 0:00 or 0:30 after it.
+  if (h === 0 || (h === 12 && free)) return 24;
+  // A bare hour still before the evening is the small hours after that night: "tonight 1" is 1:00 after tonight (25),
+  // not 13:00; "tomorrow night 7" stays 19:00.
+  if (free && clock.hour < 12 && h < 18) return h + 12;
+  // 1 to 5 am after an evening is that night's small hours too ("friday evening 1am" is the Saturday 1:00); 6 am and
+  // later stay that day's morning ("tomorrow evening at 8am" is 8:00 tomorrow).
+  if (clock.am && h >= 1 && h <= 5) return h + 24;
+  return h;
+}
+
 /** Recognize the words without consulting today's date, the system clock or a time zone. */
 export function readReminder(text: string): Reminder | null {
   let s = text.trim();
@@ -193,7 +220,10 @@ export function readReminder(text: string): Reminder | null {
   // it stays ("9.30", "24.12.").
   s = s.toLowerCase().replace(decimalComma, '$1.$2').replace(/(?<=\p{L})\.(?= |$)/gu, '').replace(/[,\s]+/g, ' ').trim()
     .replace(/(^| )end of (?:the )?day(?= |$)/g, '$1eod')
-    .replace(/(^| )(?:tonight (?:at )?midnight|midnight tonight)(?= |$)/g, '$1midnight').replace(/^(?:at|um|on|am|in(?! the )) /, '');
+    .replace(/(^| )(?:tonight (?:at )?midnight|midnight tonight)(?= |$)/g, '$1midnight');
+  // "at 17h" is the time 17:00; "17h" and "in 17h" are 17 hours from now.
+  const clockFirst = /^(?:at|um) \d{1,2} ?h(?= |$)/.test(s);
+  s = s.replace(/^(?:at|um|on|am|in(?! the )) /, '');
   if (!s) return null;
   if (/^half (an )?hour$/.test(s)) return relativeReminder({ amount: 30, unit: 'minute' });
   const hm = s.match(hoursAndMinutes);
@@ -212,7 +242,7 @@ export function readReminder(text: string): Reminder | null {
         s = named.rest;
         continue;
       }
-      const q = s.match(quantity);
+      const q = (!clockFirst || clock) && s.match(quantity);
       if (q) {
         relative = { amount: NUMBERS[q[1]] ?? Number(q[1]), unit: unitNames.get(q[2])! };
         s = s.slice(q[0].length).trimStart();
@@ -234,29 +264,14 @@ export function readReminder(text: string): Reminder | null {
   }
   if (leadingBareHour && (day || relative) && !part) return null;
   const time: ClockTime | undefined = clock ? [clock.hour, clock.minute] : part;
-  // Remember whether the input was a 12-hour (< 12) time before line 235 lifts it into the evening.
-  const beforeNoon = !!time && time[0] < 12;
-  if (time && clock?.inferHalfDay && part && part[0] > 12 && time[0] < 12) time[0] += 12;
-  // Around noon (noon, lunch, mittag) a bare hour up to 6 is after noon: "lunch at 1" is 13:00, not 1:00 in the night;
-  // "lunch at 11:30" stays the morning.
-  if (time && clock?.inferHalfDay && part && part[0] === 12 && time[0] >= 1 && time[0] <= 6) time[0] += 12;
-  // Midnight after an evening ends that evening: "tonight at 12", "tonight 12am" and "tomorrow night 0:30" are the 0:00
-  // or 0:30 that follows, not noon or the small hours before. Hour 24 is 0:00 of the next day, as in ISO times.
-  if (time && clock && part && part[0] >= 18 && (time[0] === 0 || (time[0] === 12 && clock.inferHalfDay))) time[0] = 24;
-  // A bare hour that still falls before the evening (18:00) is the small hours after that night's midnight: "tonight 1"
-  // is 1:00 after tonight (hour 25), not 13:00; "tomorrow night 7" stays 19:00. A pm, a leading 0 ("tonight 01:00") or
-  // an explicit 24-hour time (13:00-17:59) keeps its meaning.
-  if (time && clock?.inferHalfDay && beforeNoon && part && part[0] >= 18 && time[0] < 18) time[0] += 12;
-  // 1 to 5 am after an evening is that night's small hours too, as the rows "Tonight 1 AM" and "Friday evening 1 AM"
-  // say: "tonight 1am" is 1:00 after tonight (it was the 1:00 already behind, so nothing), "friday evening 1am" the
-  // Saturday 1:00. 6 am and later stay that day's morning ("tomorrow evening at 8am" is 8:00 tomorrow).
-  if (time && clock?.am && part && part[0] >= 18 && time[0] >= 1 && time[0] <= 5) time[0] += 24;
+  if (time && clock && part) time[0] = hourAfterPart(clock, part[0]);
   const intent: Reminder | null = relative ? relativeReminder(relative, time) : { kind: 'wall', day, time: time ?? [9, 0] };
   if (intent?.kind === 'wall') {
     if (anchoredToday && intent.day?.kind === 'offset' && intent.day.days !== 0) return null;
     intent.anchoredToday = anchoredToday;
     intent.part = part;
     intent.ambiguousHour = !!clock && clock.bare && clock.inferHalfDay && clock.hour <= 12 && !part;
+    intent.maybePm = !!clock && !clock.bare && !clock.uhr && clock.inferHalfDay && clock.hour < 12 && !part;
   }
   return intent;
 }

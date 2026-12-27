@@ -116,6 +116,9 @@ share that key are numbered in file order, so each lands as its own item). It up
 and keeps the rest (such as a one-time-code secret, note, card, folder or website added in Dreamshift); the same holds for
 a connected-vault sync and for moving an item into a vault that already holds the same import.
 
+A CSV that Excel saved again on Windows (Windows-1252, or UTF-16 with a byte order mark) keeps its ü, é and €, in the
+same way as the to-do import (`web/csvtext.ts`).
+
 A login Google Password Manager saved in an Android app (the Chrome, Edge and Brave export:
 `android://<certificate hash>@<package>/`) comes in as `androidapp://<package>`, as Bitwarden reads it, so the Android
 app fills it in that app; the hash is not kept.
@@ -162,6 +165,8 @@ that key and keeps the old ones in the history), so no secret passes the server 
 A new item's id comes from the phone (it is part of every field's AAD). Up a level works from anywhere; down needs the
 vault's key, so the phone hands the token it opened over for that one change. A new phone key reseals the free vaults'
 keep copies (`resealForPhone`); the other vaults stay readable only on the phone that had them.
+A vault that none of the person's devices opens any more takes nothing new (add, move, import, a changed value: refused
+with the reason, `vaultOpens`), so a move never deletes the only readable copy.
 
 A vault's page on the phone (iPhone and Android alike) has what the web's has: Rename and Delete vault (the web's own
 `POST /api/passwords/rename|delete-vault`, which the phone listener allows for the person's own vaults), and the

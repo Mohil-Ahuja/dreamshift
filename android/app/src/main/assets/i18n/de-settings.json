@@ -427,6 +427,7 @@
   "Is this computer big enough for its agents?": "Reicht dieser Computer für seine Agenten?",
   "this server": "dieser Server",
   "this computer": "dieser Computer",
+  "CPU at its limit · 1 core": "CPU am Limit · 1 Kern",
   "CPU at its limit · {n} cores": "CPU am Limit · {n} Kerne",
   "memory nearly full · {n} GB": "Arbeitsspeicher fast voll · {n} GB",
   "CPU at busy times": "CPU in vollen Zeiten",
@@ -780,5 +781,6 @@
   "This server and all your computers": "Dieser Server und alle deine Computer",
   "Channel: {channel}. The server and all your computers follow it from the next check (never back to an older version)": "Kanal: {channel}. Der Server und alle deine Computer folgen ab der nächsten Prüfung (nie zurück auf eine ältere Version)",
   "Set by {names} for this server and all computers": "Von {names} für diesen Server und alle Computer festgelegt",
-  "An admin of this server sets it for this server and all computers": "Ein Admin dieses Servers legt ihn für den Server und alle Computer fest"
+  "An admin of this server sets it for this server and all computers": "Ein Admin dieses Servers legt ihn für den Server und alle Computer fest",
+  "Privacy settings": "Datenschutzeinstellungen"
 }

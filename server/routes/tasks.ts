@@ -12,7 +12,7 @@ import { promptTitle } from '../firsttitle.ts';
 import { isAuto, ROUTE_MODES, ROUTE_START, type RouteMode } from '../modelroute.ts';
 import { dropStaleGrants } from '../vaultmcp.ts';
 import { cardTodoFields, getTodo } from '../todos.ts';
-import { doneBlockers, issueForTask, issueOfCard, remindsWhom, setWaitHooks, startedByAgent } from '../issues.ts';
+import { cardTodoEdited, doneBlockers, issueForTask, issueOfCard, issuesMerged, remindsWhom, setWaitHooks, startedByAgent } from '../issues.ts';
 import { sideChatNote, todoTaskPrompt, type DoneBlocker } from '../prompts.ts';
 import fs from 'node:fs';
 import { answerOffer, buildReport, getStored, mask, previewOf, reportRepo, reportUrl, saveStored, sendReport, SUPPORT_EMAIL, type BuildInput, type ClientInfo, type Report } from '../bugreport.ts';
@@ -27,7 +27,7 @@ import { OpenPathError, openPath } from '../openpath.ts';
 import { FileError, allFiles, changesOf, grepFiles, readPath, writePath } from '../taskfiles.ts';
 import { jobZone, personZone, timeLabel, zoneOrNull } from '../cronzone.ts';
 import { askSmall, nextCron, cancelQueued, runJobNow, sendNow, setTaskRouteMode, forkAt, laterTitle, renameForLater, rewind, rewindPreview, retryVoiceMessage, cancelVoiceMessage, goOnAfterMove, send, startHeld, stop, takeUnread, isRunning, summarize, transcript, unseenConversation, HANDOVER_CHARS, backOf } from '../runner.ts';
-import { ownerName } from '../tools.ts';
+import { callApi, ownerName } from '../tools.ts';
 import { baseIdOf, elsewhereProblem, engineOf, getProvider, runsElsewhere, inferProvider, listProviders, providerModels, providerStatus, label as modelLabel } from '../providers.ts';
 import { hubName, isServer } from '../mode.ts';
 import { can as engineCan, unsupported } from '../engines.ts';
@@ -59,9 +59,10 @@ import { AUTO_FOLDER, aboutFolder, defaultFolderOf, facts, makeRepo, mergeFolder
 import os from 'node:os';
 import { CHAT_WINDOW, FULL_WINDOW, compactWindow } from '../env.ts';
 import { SLASH_OUT, slashOutput, type SlashData, type SlashOutName } from '../slashout.ts';
-import { costOf, flushUsage, loadRows } from '../usagelog.ts';
+import { costOf, taskRows } from '../usagelog.ts';
 import { planOf } from '../../web/plan.ts';
 import { activity, byOf, refOf } from '../activity.ts';
+import { answerTeammate, heldFor, holdRequest } from '../teammatemsg.ts';
 import { addJob, checkCron, normalizeCron } from '../addjob.ts';
 import { botDirOf } from '../../web/botdir.ts';
 import { botDataDirFor } from '../botdatadir.ts';
@@ -141,7 +142,7 @@ async function remindTask(ctx: Ctx, task: Task, until: number, then: Task['remin
   return {};
 }
 
-/** The provider and model for a task started from `task` (a split, a reminder, a side chat): the same as far as it
+/** The provider and model for a task started from `task` (a split, a next step, a reminder, a side chat): the same as far as it
  *  still exists. A part of an automatic task is automatic too: the router picks for it. */
 async function sameModel(task: Task): Promise<{ want: string; routed: boolean; model: string } | { error: string }> {
   const want = listProviders().some((x) => x.id === (task.provider ?? 'claude')) ? (task.provider ?? 'claude') : defaultProvider(task.owner ?? currentPerson()).provider;
@@ -150,6 +151,9 @@ async function sameModel(task: Task): Promise<{ want: string; routed: boolean; m
   if (model === null) return { error: `Pick a model for ${getProvider(want).name} first.` };
   return { want, routed, model };
 }
+
+/** Automatic for a next step's new chat, in the mode picked for `task` (none: the person's setting). */
+const routeFrom = (task: Task) => ({ route: { pick: 'pending' as const, ...(task.route?.mode ? { mode: task.route.mode } : {}) } });
 
 /**
  * A side chat (web/sidechats.ts): a session of its own in the same folder that shows as a tab of the main task, not
@@ -197,8 +201,9 @@ function sideFirstMessage(task: Task, typed: string, voiceId?: string) {
 export function archiveSideChats(main: Task) {
   for (const s of listTasks()) {
     if (s.sideOf !== main.id || s.status === 'archived') continue;
+    const archivedSideReminder = s.remindAt ? { at: s.remindAt, then: s.remindThen } : undefined;
     stop(s.id);
-    updateTask(s.id, { status: 'archived', pending: null, remindAt: null });
+    updateTask(s.id, { status: 'archived', pending: null, remindAt: null, archivedSideReminder });
   }
 }
 
@@ -206,7 +211,7 @@ export function archiveSideChats(main: Task) {
  *  do it; only when Back to Bots is the Bot's last activity row, so an Undo of something later brings nothing back. */
 function undoBackToBots(id: string) {
   const last = getEvents(id).findLast((e) => e.kind === 'activity' && !e.hidden);
-  if (last?.kind === 'activity' && last.act === 'archive' && last.text.startsWith('Back to Bots')) bringBackSideChats(id, last.at);
+  if (last?.kind === 'activity' && last.act === 'archive' && last.text.startsWith('Back to Bots')) bringBackSideChats(id, last.at, true);
 }
 
 /** The first message of a task split off for a reminder: the follow-up, where it comes from, and its due time. */
@@ -287,8 +292,7 @@ async function slashData(task: Task, name: SlashOutName): Promise<SlashData> {
         };
       }
     }
-    flushUsage(false);
-    const mine = loadRows(task.createdAt).filter((r) => r.task === task.id);
+    const mine = await taskRows(task.id, task.createdAt);
     d.spend = mine.reduce((s, r) => ({ cost: s.cost + costOf(r), input: s.input + r.i, output: s.output + r.o, cacheRead: s.cacheRead + r.cr, cacheWrite: s.cacheWrite + r.cw, calls: s.calls + 1 }), { cost: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0 });
   }
   if (name === 'todos') d.steps = planOf(evs as never) ?? null;
@@ -444,7 +448,7 @@ const LOCAL_ONLY = 'On a shared server chats run on this server only.';
 
 /** Move a task to another provider and/or model. The next turn starts a new session on it (with a handover). `back`:
  *  the name of the subscription it goes back to once that has room (a move at a usage limit). */
-function setTaskModel(ctx: Ctx, task: Task, provider: string, model: string, back?: string) {
+export function setTaskModel(ctx: Ctx, task: Task, provider: string, model: string, back?: string) {
   const p = getProvider(provider);
   // A model picked by hand (or by the task's agent) wins: Automatic routing ends for this task.
   updateTask(task.id, {
@@ -663,6 +667,10 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
   const p = card.proposal!;
   // A task or Bot offered to the person (handover.ts): their own click takes it over or says no; the card closes with the offer.
   if (p.kind === 'takeover') return answerTakeover(ctx, task, card.id, choice);
+  // A teammate's message held for the owner (teammatemsg.ts): Allow sends it as they sent it, Decline drops it.
+  if (p.kind === 'teammate') {
+    return answerTeammate(ctx, task, card, choice, (as, action, body) => callApi(as, 'POST', `/api/tasks/${encodeURIComponent(task.id)}/${action}`, body));
+  }
   const owner = task.owner ?? null;
   const notOwner = isMultiplayer() && owner !== ctx.person;
   if (p.kind === 'bug') {
@@ -915,6 +923,8 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
       return { status: 200, body: { ok: true } };
     }
     if (!can(ctx, task, 'archive') || !can(ctx, into, 'reply')) return { status: 403, body: { error: deniedMessage(task, 'archive') } };
+    // The other chat goes on with this one's work, as its owner: only into a chat of your own (or a Bot's you work with).
+    if (heldFor(ctx, into, 'reply')) return { status: 403, body: { error: `Only ${ownerName(into)} can merge chats into “${into.title}”.` } };
     // updateTask mutates the source in place. Keep its jobs before archiving it, including the
     // original state file for a routine that has already been through a merge.
     const jobs = task.workflow?.jobs ?? [];
@@ -930,6 +940,8 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
     stop(task.id);
     const message = mergeMessage(task, into, undefined, takeUnread(task.id));
     activity(task.id, 'merge', 'Merged into', { ref: refOf(into.id) });
+    // Its to-dos go on in the other chat: not Done with this Archive.
+    issuesMerged(task.id, into.id);
     updateTask(task.id, { status: 'archived', pending: null, remindAt: null, workflow: null });
     archiveSideChats(task);
     activity(into.id, 'merge', 'Merged in', { ref: refOf(task.id) });
@@ -988,7 +1000,7 @@ function todoSource(ctx: Ctx, raw: unknown): TodoSource | { error: string } {
     if (own.done || own.status === 'canceled') return { error: 'This issue is closed already.' };
     const from = own.taskId ? getTask(own.taskId) : undefined;
     return {
-      todo: { text: own.text, notes: own.notes, due: own.due ?? undefined, key: own.key, after: doneBlockers(own) },
+      todo: { text: own.text, notes: own.notes, due: own.due ?? undefined, key: own.key, after: doneBlockers(own, (id) => { const t = getTask(id); return !!t && can(ctx, t, 'read'); }) },
       tick: { path: `/api/issues/${own.key}`, body: '{"status": "done"}' },
       from: from && can(ctx, from, 'read') ? from : undefined,
       link: (taskId) => startedByAgent(ctx.person, own.id, taskId),
@@ -1098,13 +1110,14 @@ export function register(router: Router) {
         const me = ctxPerson(ctx);
         if (ctx.person !== null && !me) return json(res, 403, { error: 'You are not a person of this server.' });
         // A to-do handed to an agent (the to-do list's "Let an agent do it"): the prompt says what and how to tick it,
-        // the person's text (body.prompt) is a note; the folder is the one of the task it came from, else Auto.
+        // the person's text (body.prompt) is a note; the folder is the one of the task it came from when it exists and
+        // is inside the person's home, else Auto.
         const fromTodo = body.todo ? todoSource(ctx, body.todo) : null;
         if (fromTodo && 'error' in fromTodo) return json(res, 400, { error: fromTodo.error });
         if (fromTodo) {
           if (body.incognito === true || body.voice !== undefined) return json(res, 400, { error: 'A to-do goes to a normal chat.' });
           body.prompt = todoTaskPrompt(userName(), fromTodo.todo, fromTodo.tick, fromTodo.from, String(body.prompt ?? '').trim() || undefined);
-          if (!body.cwd) body.cwd = fromTodo.from && fs.existsSync(fromTodo.from.cwd) ? fromTodo.from.cwd : AUTO_FOLDER;
+          if (!body.cwd) body.cwd = fromTodo.from && fs.existsSync(fromTodo.from.cwd) && (!me || insideHome(me, fromTodo.from.cwd)) ? fromTodo.from.cwd : AUTO_FOLDER;
         }
         const prompt = String(body.prompt ?? '').trim();
         const mayChooseProject = !body.incognito && !body.channel && !fromTodo;
@@ -1348,6 +1361,17 @@ export function register(router: Router) {
       if (method === 'POST' && task.ownerOffer?.taken && !task.bot && TURN_ACTIONS.has(action ?? '')) {
         const to = getPerson(task.ownerOffer.to)?.name ?? task.ownerOffer.to;
         return json(res, 409, { error: `This chat moves to ${to} when its current step ends. Send your message after that.` });
+      }
+      // A shared chat runs as its owner: a teammate's message (an answer, a next step, Resume, …) waits on a card for the
+      // owner's OK and runs only once they allow it (teammatemsg.ts). Stop and reading stay open to everyone.
+      if (method === 'POST' && heldFor(ctx, task, action ?? '', body)) {
+        // What the reply would refuse anyway (a slash command a teammate may not run) is refused now, not held.
+        const said = action === 'reply' ? withNote(String(body.text ?? '').trim(), typeof body.note === 'string' ? body.note.trim() : '') : '';
+        if (said && commandRefused(ctx, task, said)) return json(res, 403, { error: commandRefused(ctx, task, said) });
+        // A work item the list would refuse (no Bot, a bad field) is refused now too.
+        const work = action === 'work' ? (task.bot ? applyWork(task.work ?? [], body) : { error: 'Only a Bot has a work list.' }) : null;
+        if (work && 'error' in work) return json(res, 400, { error: work.error });
+        return json(res, 200, holdRequest(ctx, task, action!, body));
       }
       // Incognito (incognito.ts): the task stays in its box. No other place, no terminal or command in a folder of
       // the server, no fork (the session lives in the box).
@@ -1627,14 +1651,13 @@ export function register(router: Router) {
             nextInFlight.add(done.id);
             try {
               if (fresh.length) {
-                const want = listProviders().some((x) => x.id === (task.provider ?? 'claude')) ? (task.provider ?? 'claude') : defaultProvider(task.owner ?? currentPerson()).provider;
-                const model = await modelFor(getProvider(want), want === (task.provider ?? 'claude') ? task.model : undefined);
-                if (model === null) return json(res, 400, { error: `Pick a model for ${getProvider(want).name} first.` });
+                const m = await sameModel(task);
+                if ('error' in m) return json(res, 400, { error: m.error });
                 // Only new tasks picked: the person's note goes to each of them (with a "here" step it goes to this task).
                 const freshNote = !here.length ? stepNote : '';
                 for (const st of fresh) {
                   const prompt = `${withNote(st.prompt ?? '', freshNote)}\n\n(Follow-up from the Dreamshift chat "${task.title}".)`;
-                  const next = createTask({ prompt, cwd: task.cwd, provider: want, model, title: st.label, place: task.place, ...origin(ctx, task.owner) });
+                  const next = createTask({ prompt, cwd: task.cwd, provider: m.want, model: m.model, title: st.label, place: task.place, ...(m.routed ? routeFrom(task) : {}), ...origin(ctx, task.owner) });
                   void sendAs(ctx, next.id, prompt, 'continue');
                   void summarize(next.id);
                   newTaskIds.push(next.id);
@@ -1681,12 +1704,11 @@ export function register(router: Router) {
           nextInFlight.add(done.id);
           let nextId: string;
           try {
-            const want = listProviders().some((x) => x.id === (task.provider ?? 'claude')) ? (task.provider ?? 'claude') : defaultProvider(task.owner ?? currentPerson()).provider;
-            const model = await modelFor(getProvider(want), want === (task.provider ?? 'claude') ? task.model : undefined);
-            if (model === null) return json(res, 400, { error: `Pick a model for ${getProvider(want).name} first.` });
+            const m = await sameModel(task);
+            if ('error' in m) return json(res, 400, { error: m.error });
             const prompt = `${withNote(step.prompt ?? '', stepNote)}\n\n(Follow-up from the Dreamshift chat "${task.title}".)`;
             // The follow-up runs in the same folder, so it belongs to the same person (whoever picked the step).
-            const next = createTask({ prompt, cwd: task.cwd, provider: want, model, title: step.label, place: task.place, ...origin(ctx, task.owner) });
+            const next = createTask({ prompt, cwd: task.cwd, provider: m.want, model: m.model, title: step.label, place: task.place, ...(m.routed ? routeFrom(task) : {}), ...origin(ctx, task.owner) });
             void sendAs(ctx, next.id, prompt, 'continue');
             void summarize(next.id);
             patchEvent(task.id, done.id, { chosen: index, newTaskId: next.id });
@@ -1708,11 +1730,14 @@ export function register(router: Router) {
           let fields: Record<string, unknown> = {};
           if (edit) {
             try {
-              fields = cardTodoFields(task.owner ?? null, done.todos[index], body);
+              // A teammate's edit: an unknown group is refused without listing the owner's groups.
+              fields = cardTodoFields(task.owner ?? null, done.todos[index], body, { names: ctx.person === (task.owner ?? null) });
             } catch (e) {
               return json(res, 400, { error: (e as Error).message });
             }
           }
+          // A teammate's new text: the to-do no longer starts an agent in its person's name on its own.
+          if (typeof fields.text === 'string' && fields.text !== done.todos[index].text) cardTodoEdited({ person: ctx.person, agent: ctx.actor.kind === 'agent' || !!ctx.via }, task.id, done.id, index);
           const todos = done.todos.map((t, i) => {
             if (i !== index) return t;
             const next = { ...t, ...fields };
@@ -1939,7 +1964,10 @@ export function register(router: Router) {
             return json(res, 200, { ok: true });
           }
           stop(task.id);
-          updateTask(task.id, { status: 'archived', pending: null, remindAt: null, ...(body.endJobs === true ? { workflow: null, endedJobs: [...(task.endedJobs ?? []), ...(task.workflow?.jobs ?? [])] } : {}) });
+          const endBot = body.endJobs === true;
+          const hadOffer = endBot && !!task.ownerOffer;
+          updateTask(task.id, { status: 'archived', pending: null, remindAt: null, ...(endBot ? { workflow: null, endedJobs: [...(task.endedJobs ?? []), ...(task.workflow?.jobs ?? [])], ...(hadOffer ? { ownerOffer: null } : {}) } : {}) });
+          if (hadOffer) syncOfferCard(task.id);
           archiveSideChats(task);
           activity(task.id, 'archive', 'Archived', { by: byOf(ctx, task.id) });
           return json(res, 200, { ok: true });
@@ -1949,7 +1977,7 @@ export function register(router: Router) {
           const card = task.status !== 'archived' && standingBot(task) && reopenDone(task.id);
           // Restore Bot starts the kept routines only for whoever may change the schedule: they run as the owner.
           const maySchedule = standingBot(task) && (can(ctx, task, 'schedule') || isAdmin(ctx));
-          updateTask(task.id, { status: 'input', pending: card ? 'done' : 'reply', remindAt: null, ...(maySchedule ? keptJobsBack(task, Date.now()) : {}) });
+          updateTask(task.id, { status: 'input', pending: card ? 'done' : 'reply', remindAt: null, ...(maySchedule ? keptJobsBack(task, Date.now()) : {}) }, { restoreSideReminders: true });
           if (task.status !== 'archived' && standingBot(task)) undoBackToBots(task.id);
           activity(task.id, 'unarchive', 'Unarchived', { by: byOf(ctx, task.id) });
           return json(res, 200, { ok: true });
@@ -1992,7 +2020,7 @@ export function register(router: Router) {
           const was = { status: task.status, remindAt: task.remindAt };
           // Undo of Restore Bot ends the Bot again, as End Bot does, for whoever may change the schedule.
           const endAgain = standingBot(task) && body.status === 'archived' && was.status !== 'archived' && !!task.workflow?.jobs.length && (can(ctx, task, 'schedule') || isAdmin(ctx));
-          updateTask(task.id, { status, pending, remindAt, remindThen, ...(body.jobs === true ? keptJobsBack(task, Date.now()) : {}), ...(endAgain ? { workflow: null, endedJobs: task.workflow?.jobs } : {}) });
+          updateTask(task.id, { status, pending, remindAt, remindThen, ...(body.jobs === true ? keptJobsBack(task, Date.now()) : {}), ...(endAgain ? { workflow: null, endedJobs: task.workflow?.jobs } : {}) }, { restoreSideReminders: true });
           if (pending === 'done' && standingBot(task)) reopenDone(task.id);
           if (standingBot(task) && was.status !== 'archived' && status !== 'archived') undoBackToBots(task.id);
           if (body.status === 'archived' && was.status !== 'archived') archiveSideChats(task);
@@ -2160,8 +2188,9 @@ export function register(router: Router) {
           const jobs = task.workflow?.jobs ?? [];
           const job = jobs.find((j) => j.id === body.jobId);
           if (!job) return json(res, 404, { error: 'No such scheduled run.' });
-          if (!job.paused) {
-            updateTask(task.id, { workflow: { jobs: jobs.map((j) => (j.id === job.id ? { ...j, paused: Date.now() } : j)) } });
+          // An explicit pause also takes precedence over an automatic pause after failed runs.
+          if (!job.paused || job.failures) {
+            updateTask(task.id, { workflow: { jobs: jobs.map((j) => (j.id === job.id ? { ...j, paused: j.paused ?? Date.now(), failures: 0 } : j)) } });
             if (!task.bot || ctx.actor.kind === 'agent' || !!ctx.via || ctx.person !== task.owner) activity(task.id, 'schedule', `Paused the schedule ${job.cron}`, { by: byOf(ctx, task.id) });
           }
           return json(res, 200, { ok: true });
@@ -2221,7 +2250,8 @@ export function register(router: Router) {
             const cron = body.cron === undefined ? job.cron : body.cron;
             const gate = body.gate === undefined ? job.gate : patch.gate;
             const followPerson = body.cron !== undefined && body.tz === null;
-            const tz = followPerson ? personZone(task.owner) : (body.cron !== undefined ? zoneOrNull(body.tz) : null) ?? jobZone(task, job);
+            const explicitTz = body.cron !== undefined ? zoneOrNull(body.tz) : null;
+            const tz = followPerson ? personZone(task.owner) : explicitTz ?? jobZone(task, job);
             const c = checkCron(typeof cron === 'string' ? cron : '', gate, tz);
             if (!c.ok && c.why === 'often') return json(res, 400, { error: 'This cron runs more than once an hour: give the job a gate first.' });
             if (!c.ok) return json(res, 400, { error: c.why === 'one-date' ? 'This cron fires on one date only: a job repeats.' : 'Invalid cron. Use 5 fields: minute hour day-of-month month day-of-week.' });
@@ -2230,7 +2260,7 @@ export function register(router: Router) {
               patch.cron = c.cron;
               patch.nextRunAt = c.next;
               if (followPerson) patch.tz = undefined;
-              else if (tz) patch.tz = tz;
+              else if (explicitTz) patch.tz = explicitTz;
             }
           }
           updateTask(task.id, { workflow: { jobs: jobs.map((j) => (j.id === job.id ? { ...j, ...patch } : j)) } });

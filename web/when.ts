@@ -4,7 +4,6 @@ import { NUMBERS, REL_UNITS, readReminder, resolveReminder, type ReminderContext
 // "next week", "weekend", "dec 24", "24.12. 9". Pure, tested in when.test.ts.
 
 export const DAY = 24 * 3600_000;
-const HOUR = 3600_000;
 
 export const at = (base: Date, h: number, m = 0) => {
   const d = new Date(base);
@@ -16,15 +15,6 @@ export const at = (base: Date, h: number, m = 0) => {
 const addDays = (base: Date, n: number) => new Date(base.getFullYear(), base.getMonth(), base.getDate() + n);
 /** The start of the next such weekday (0 = Sunday), never today; callers set the time. */
 export const nextWeekday = (now: Date, wd: number) => addDays(now, ((wd - now.getDay() + 7) % 7) || 7);
-/** The Saturday or Sunday of the weekend the person is in, when its h:m is still ahead; weekdays mean the coming
- * Saturday; a weekend fully behind (Sunday after its time) means the one after that. */
-const nextWeekend = (now: Date, h: number, m: number) => {
-  const g = now.getDay();
-  const sat = addDays(now, g === 0 ? -1 : 6 - g);
-  const sunday = addDays(sat, 1);
-  for (const d of [sat, sunday]) if (at(d, h, m).getTime() > now.getTime()) return d;
-  return addDays(sat, 7);
-};
 /** Tomorrow at h:m. */
 export const tomorrowAt = (now: Date, h: number, m = 0) => at(addDays(now, 1), h, m);
 export function parseWhen(text: string, nowMs = Date.now()): number | null {
@@ -91,6 +81,8 @@ export function suggestWhen(text: string, nowMs = Date.now(), max = 8): Suggesti
     const n = NUMBERS[rel[1]] ?? Number(rel[1].replace(',', '.'));
     const prefix = rel[2];
     const word = rel[1] === 'an' ? 'a' : rel[1].replace(',', '.');
+    // Two digits after a dot are a time first: "17.30" is 17:30, then 17.3 hours.
+    if (/[.,]\d\d$/.test(s) && exact !== null) add(labelFor(s, exact, now), exact);
     // A unit typed in full or as its short form comes first: "2 m" → minutes, then months.
     const units = [...REL_UNITS].sort((a, b) => Number(b.aliases.some(alias => alias === prefix)) - Number(a.aliases.some(alias => alias === prefix)));
     for (const u of units) {
@@ -134,6 +126,12 @@ export function suggestWhen(text: string, nowMs = Date.now(), max = 8): Suggesti
 
   // 4. The exact reading (when no phrase above has the same time).
   if (exact !== null) add(labelFor(s, exact, now), exact);
+  // "today 4:30" and "tomorrow 3:30" can mean the afternoon too, as "today 4" does.
+  if (intent?.kind === 'wall' && intent.maybePm && intent.time) {
+    const [h, m] = intent.time;
+    const typed = new RegExp(`\\b${h}[:.]${String(m).padStart(2, '0')}\\b(?!\\.)`);
+    add(cap(s.replace(typed, '$& PM')), resolveReminder({ ...intent, time: [h + 12, m] }, nowMs));
+  }
 
   return out.slice(0, max);
 
@@ -174,15 +172,4 @@ function labelFor(s: string, at: number, now: Date) {
 // server (resolves the time when the person picks it) and the app (shows it). Null when it is not a future time.
 export function remindAtOf(text: string, nowMs = Date.now(), context?: ReminderContext): number | null {
   return resolveReminder(readReminder(text), nowMs, context);
-}
-
-/** Four quick reminder picks (in 1 h, in 3 h, tomorrow 9:00, Monday 9:00), as the remind route accepts them. */
-export function cardPresets(nowMs = Date.now()): { label: string; at: number }[] {
-  const now = new Date(nowMs);
-  return [
-    { label: 'In 1 h', at: nowMs + HOUR }, // i18n-ignore: translated where shown
-    { label: 'In 3 h', at: nowMs + 3 * HOUR }, // i18n-ignore: translated where shown
-    { label: 'Tomorrow 9:00', at: tomorrowAt(now, 9).getTime() }, // i18n-ignore: translated where shown
-    { label: 'Monday 9:00', at: at(nextWeekday(now, 1), 9).getTime() }, // i18n-ignore: translated where shown
-  ];
 }

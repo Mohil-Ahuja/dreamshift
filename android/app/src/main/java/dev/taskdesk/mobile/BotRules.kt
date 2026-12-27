@@ -56,8 +56,8 @@ object BotRules {
         return t.replace(',', '.').toDoubleOrNull()?.takeIf { it >= 0 && !it.isNaN() && !it.isInfinite() }
     }
 
-    /** The budget as the field shows it first: empty for none, else the amount without the "$". */
-    fun budgetField(budget: Double): String = if (budget == 0.0) "" else money(budget).removePrefix("$")
+    /** The budget as the field shows it first: empty for none, else the exact amount (`money` rounds $100+, and Save would send that). */
+    fun budgetField(budget: Double): String = if (budget == 0.0) "" else if (budget == Math.rint(budget)) "${Math.round(budget)}" else String.format(Locale.ROOT, "%.2f", budget)
 
     /** "09:30" today, "Tue 09:30" within six days (before or after), else the date: "24 Dec 09:30" ("3 Jan 2027 09:30" in
      *  another year). A monthly job's next run three weeks on is never "Tue 09:30", which reads as this coming Tuesday.
@@ -192,10 +192,14 @@ object BotRules {
             val now = botTitle(face, name)
             return now.takeIf { old == botTitle(b.face, b.name) && it != old }
         }
-        /** A person on or off the team; a manager who leaves it gives the role back to the owner (web `Team.flip`). */
+        /** A person on or off the team; a manager or handover pick who leaves it goes back to the owner. */
         fun flip(person: String): Edit {
             val next = if (person in team) team - person else team + person
-            return copy(team = next, manager = if (manager !in next && manager != taskOwner) taskOwner.orEmpty() else manager)
+            return copy(
+                team = next,
+                manager = if (manager !in next && manager != taskOwner) taskOwner.orEmpty() else manager,
+                owner = if (owner !in next && owner != taskOwner) taskOwner.orEmpty() else owner,
+            )
         }
         /** The people the Owner row offers: the owner (or the person an offer goes to) and the team. */
         fun ownerChoices(): List<String> = (listOfNotNull(taskOwner) + team).distinct()

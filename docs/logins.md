@@ -48,7 +48,7 @@ Everything outside these vaults cannot be reached (service accounts cannot read 
 4. The fill: Dreamshift's own CDP client attaches to the tab, makes an isolated world in its main frame and calls one
    function there with the values as its argument. The function checks `location` again (a navigation since the
    server's check gets nothing), fills username + password, or the one-time code when the page shows a 2FA field
-   (also one box per digit), or only the username on a first step, fires input/change events and sends the form. The
+   (also one box per digit, even when only the first box says it is a code), or only the username on a first step, fires input/change events and sends the form. The
    isolated world keeps the function from the page's own scripts, not from the agent: an agent with DevTools on the
    same tab sees the world's context and could use it. The form is sent only when it goes to https on the tab's site
    (the button's `formaction`, else the form's `action`: the tab's host, the item's hosts or the same registrable
@@ -177,7 +177,7 @@ through the residential IP, Always, and a Report to Dreamshift tickbox ([hard-si
 - A fill without an approval asks the phone: a push, and the request on Settings → Passwords and keys → Your devices → Website logins (site, item, vault, chat,
   reason). Requests of one chat within 2 minutes join the open request: one push, one card, one Face ID. The phone
   approves the revision it showed (`rev`): an item that joined since is refused until the person looks again; once
-  approved, nothing joins. At most 4 requests per chat in 10 minutes that the person did not approve (open, denied, failed): approved ones never count, so a scheduled chat that asks again on every run is not locked out after a yes. A site with no known item asks for one vault
+  approved, nothing joins. The limit of unapproved requests per chat (below) applies; approved ones never count, so a scheduled chat that asks again on every run is not locked out after a yes. A site with no known item asks for one vault
   at a time.
 - Approve: Face ID, the phone opens the sealed token(s) and sends them over the phone listener (the Dreamshift network + the
   person's bearer token). A token must hash to the one of the vault's setup (`tokenHash`). Dreamshift fetches exactly the request's item(s) with them (one `item get` each; a site with

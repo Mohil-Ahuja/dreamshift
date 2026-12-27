@@ -20,6 +20,8 @@ import { googleRoute } from '../googlesignin.ts';
 import { markWebReturn, signinReturnBase, signinReturnOrigin, signinReturnProblem, startLink } from '../signinreturn.ts';
 import { KitError, addConnector, deleteKey, gatewayStatus, keyNames, listConnectors, loginFinish, loginStart, removeConnector, renameConnector, searchConnectors, setKey } from '../kit.ts';
 import { forgetCatalog } from './connectorcatalog.ts';
+import { listTasks, updateTask } from '../store.ts';
+import { renameSourceConnector } from '../inbox.ts';
 import { clip } from '../../web/imagerefs.ts';
 
 /** The signed-in person (multiplayer, a person and not an agent), or null. */
@@ -149,9 +151,14 @@ async function kitRoutes(p: Person, req: http.IncomingMessage, res: http.ServerR
       if (c.protected) return json(res, 400, { error: 'A sign-in on your phone keeps its name: sign it in again on the server first.' });
       const to = await renameConnector(p, name, typeof body.account === 'string' ? body.account : '');
       if (to !== name) {
-        // What Dreamshift keeps by the connector's name goes along: its folder rules and a failed sign-in.
+        // What Dreamshift keeps by the connector's name goes along: folder rules, a failed sign-in, Inbox channels and scheduled chats.
         savePersonRules(p.id, renameInRules(personRules(p.id), name, to));
         renameSigninFailed(p.id, name, to);
+        renameSourceConnector(p.id, name, to);
+        for (const t of listTasks()) {
+          if (t.owner !== p.id || !t.workflow?.jobs.some((j) => j.connectors?.includes(name))) continue;
+          updateTask(t.id, { workflow: { jobs: t.workflow.jobs.map((j) => (j.connectors ? { ...j, connectors: j.connectors.map((n) => (n === name ? to : n)) } : j)) } });
+        }
       }
       forgetPersonServers(p.id);
       forgetCatalog(p.id);
@@ -279,7 +286,7 @@ export function register(router: Router) {
         return false;
       }
       // Single user: reading connectors/rules is fine for an agent, changing them is the person's own click.
-      if (method !== 'GET' && byAgent(ctx)) return json(res, 403, { error: 'Only the person changes connectors, keys and folder rules here, in Settings �?� Connectors.' });
+      if (method !== 'GET' && byAgent(ctx)) return json(res, 403, { error: 'Only the person changes connectors, keys and folder rules here, in Settings › Connectors.' });
       // Connectors per folder: which MCP servers the sessions in a folder get.
       const servers = DEMO ? DEMO_SERVERS : userServers();
       if (method === 'GET') return json(res, 200, { ...getSettings().mcp, servers });

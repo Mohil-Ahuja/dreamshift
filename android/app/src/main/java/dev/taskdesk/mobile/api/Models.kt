@@ -517,6 +517,8 @@ data class ChatEvent(
     /** This server's own name ("Janik's server", server/servername.ts): the saved server's name in the switcher; null off a server or from an older one. */
     val hub: String? = null,
     val meshSwitch: MeshSwitchFacts? = null,
+    /** A shared server's one-time notice is still open: teammates read your chats, their messages wait for your OK (server/teammatemsg.ts, ServerInfo.sharedChatsNotice). */
+    val sharedChats: Boolean? = null,
 ) {
     /** `dictation`: speech to text works on the server (whisper.cpp or a cloud key); false: no mic anywhere. `team`:
      *  Settings › Team, a server's admins and the one person of a server for one person (null: an older server). */
@@ -669,6 +671,8 @@ data class ChatEvent(
     val short: String? = null,
     val vendor: String? = null,
     val docs: String? = null,
+    /** Whether the provider trains on the person's chats and where they turn it off (server KIND_TRAINING). */
+    val training: Training? = null,
     val installed: Boolean? = null,
     /** An agent on this machine or one Dreamshift can install; the tour lists only these. */
     val installable: Boolean? = null,
@@ -677,6 +681,8 @@ data class ChatEvent(
     val account: Boolean? = null,
 ) {
     val entryId: String get() = if (kind == "acp") "acp:${agent.orEmpty()}" else kind
+
+    @Serializable data class Training(val note: String = "", val url: String = "")
 }
 
 @Serializable data class ProviderStub(

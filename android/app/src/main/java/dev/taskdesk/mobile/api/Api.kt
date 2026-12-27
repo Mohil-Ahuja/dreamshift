@@ -355,7 +355,6 @@ class Api(private val pairing: Pairing) {
     /** One track: does this app's build (versionCode) belong on the server's channel (server/track.ts)? */
     suspend fun track(build: Long, version: String? = null): TrackReport {
         // The server's Versions list (Settings › Maintenance on the web, server/devices.ts): this phone's version and model.
-        val enc = { s: String -> java.net.URLEncoder.encode(s, "UTF-8") }
         val model = listOf(android.os.Build.MANUFACTURER, android.os.Build.MODEL).filter { !it.isNullOrBlank() }.distinct().joinToString(" ").ifBlank { "Android phone" }
         val more = (if (version.isNullOrBlank()) "" else "&version=${enc(version)}") + "&device=${enc("android-" + model.lowercase())}&name=${enc(model)}"
         return json.decodeFromString(TrackReport.serializer(), send("/api/track?platform=android&build=$build$more"))
@@ -369,6 +368,8 @@ class Api(private val pairing: Pairing) {
     suspend fun meshJoin(kind: String): MeshJoin = json.decodeFromString(MeshJoin.serializer(), send("/api/mesh/join", "POST", mapOf("kind" to kind)))
     /** The admin closed the "now uses the Dreamshift network" notice (server/meshswitch.ts): kept per person, gone on every app. */
     suspend fun meshSwitchSeen() { send("/api/mesh/switch-seen", "POST", emptyMap()) }
+    /** Closes a shared server's one-time notice on all the person's devices (GET /api/me `sharedChats`). */
+    suspend fun sharedChatsSeen() { send("/api/me/shared-chats-seen", "POST", emptyMap()) }
     /** A desktop app's "Connect from my phone" QR code (Pairing.parseAddComputer): the server sends that computer a
      *  join code of this person's own, sealed to the computer's public key `key`, which the person confirms there. An
      *  error carries the server's sentence. */

@@ -3,6 +3,7 @@ paths:
   - "server/pwstore.ts"
   - "server/pwimport.ts"
   - "server/pwsplit.ts"
+  - "server/csvsep.ts"
   - "server/routes/passwords.ts"
   - "web/PasswordVaults.tsx"
   - "android/app/src/main/java/dev/taskdesk/mobile/autofill/SaveActivity.kt"
@@ -29,10 +30,15 @@ Dreamshift's own password manager (docs/passwords.md, the default way): `server/
 See also (notes that name the same files; read them before you change shared rules): `http-server-routes`, `android-app`.
 - Kind `secret` (Settings › Passwords and keys › Keys, `.claude/rules/secrets.md`): left out of `itemsOf`, `phoneVaultsOf` and agent changes; `openSecretValue`, `secretValuesWithToken`, `noteSecret`. Vault tokens on a computer: `tokenstore.ts` (`<data>/secrets`, the Keychain `taskdesk-vault` on a Mac).
 
+Encoding of an import file (`text` in `server/pwimport.ts`): read with `csvText` (`web/csvtext.ts`), so a byte order mark decides, then UTF-8, then Windows-1252. Test in `server/pwimport.test.ts`.
+
+Separator of a CSV import: `csvSeparator` (`server/csvsep.ts`), the same rule as the to-do import (Excel's `sep=` line, else the most of , ; or tab in the header; comma when none). Change it there, never in a copy. Tests in `server/pwimport.test.ts` and `server/issueimport.test.ts`.
+
 Import of app logins (`okUrl` in `server/pwimport.ts`, #4726): Google Password Manager's `android://<certificate hash>@<package>/` (the Chrome, Edge and Brave CSV) is read as `androidapp://<package>`, the form the phone app fills by, and the package must pass the same check; the hash is dropped. Test in `server/pwimport.test.ts`.
 
 KeePass additional websites (`KEEPASS_MORE_URLS`, `server/pwimport.ts`): the XML import takes an entry's `KP2A_URL`, `KP2A_URL_<n>` and `URL_<n>` strings as websites after its URL, the same names `server/keepassxc.ts` reads from a connected database. Test in `server/pwimport.test.ts`.
 
 Import of hidden fields (`hidden` on `Raw`, joined in `finish`, `server/pwimport.ts`, #5285): a field the export marks hidden that has no place of its own (Bitwarden JSON custom fields of type Hidden, KeePass XML strings with `ProtectInMemory="True"` outside the known keys, Proton Pass JSON hidden extra fields and a card's PIN, NordPass CSV hidden `custom_fields`, Enpass JSON `sensitive` fields not kept as the password, TOTP, card number or CVC) goes into the item's notes as a `name: value` line after its own notes; an empty name reads `Hidden field`, an empty value adds nothing. A 2FA code in a Proton Pass extra field becomes the login's TOTP when it has none, and otherwise goes to the notes as well. Plain text fields stay out. Test in `server/pwimport.test.ts`.
-
-KeePass one-time codes (`keepassTotp`, `server/pwimport.ts`): the one reader for an XML import and a connected KeePassXC database (`server/keepassxc.ts`), so both keep a code's length, period and algorithm. KeePass 2 writes a `TimeOtp-…` setting only when it is not the default. Test in `server/pwimport.test.ts`.
+- Split suggestions (`classifyItem` in `server/pwsplit.ts`): banks by their domain (a list, plus banking groups whose members have their own domain, `BANKING_GROUPS`), title and folder words only in English. A bank of another language goes into the domain list, never into the word list. Test: `server/pwsplit.test.ts`.
+- A vault that no device of the person opens any more (its phone or computer was replaced, `vaultOpens` in `server/pwstore.ts`) takes no new value: `applyItem` and `importItems` refuse with the reason (`mustOpen`), before a move deletes the original. Keys go into a new vault instead (note `secrets`). Test: `server/pwsplit.test.ts`.
+- KeePass one-time codes (`keepassTotp`, `server/pwimport.ts`): the one reader for an XML import and a connected KeePassXC database (`server/keepassxc.ts`), so both keep a code's length, period and algorithm. KeePass 2 writes a `TimeOtp-…` setting only when it is not the default. Test in `server/pwimport.test.ts`.
